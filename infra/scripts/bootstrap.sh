@@ -7,6 +7,10 @@
 # Uso:
 #   ./bootstrap.sh <subscription-id> <github-org/repo>
 #   Ejemplo: ./bootstrap.sh 00000000-0000-0000-0000-000000000000 Maicoldd/mbco-devsecops-challenge
+#
+# Requisitos de quien lo ejecuta:
+#   - Rol Owner (o Contributor + User Access Administrator) en la suscripcion
+#   - Permiso para crear app registrations en Entra ID
 # ============================================================================
 set -euo pipefail
 
@@ -29,19 +33,28 @@ az storage account create \
   --location "$LOCATION" \
   --sku Standard_LRS \
   --allow-blob-public-access false -o none
+# auth-mode key: el modo 'login' requiere rol de data-plane (Storage Blob Data
+# Contributor) que ni Owner tiene por defecto
 az storage container create \
   --name "$TFSTATE_CONTAINER" \
   --account-name "$TFSTATE_SA" \
-  --auth-mode login -o none
+  --auth-mode key -o none
 
 # ---------- 2. Identidad OIDC para GitHub Actions ----------
 APP_ID=$(az ad app create --display-name "$APP_NAME" --query appId -o tsv)
 az ad sp create --id "$APP_ID" -o none || true
 
-# Contributor sobre la suscripcion (ajustar el scope si se desea menor privilegio)
+# Contributor: crear RG, ACR, AKS, storage (ajustar scope si se desea menor privilegio)
 az role assignment create \
   --assignee "$APP_ID" \
   --role "Contributor" \
+  --scope "/subscriptions/$SUBSCRIPTION_ID" -o none
+
+# User Access Administrator: necesario porque Terraform crea la asignacion
+# de rol AcrPull (kubelet -> ACR) y Contributor NO puede asignar roles
+az role assignment create \
+  --assignee "$APP_ID" \
+  --role "User Access Administrator" \
   --scope "/subscriptions/$SUBSCRIPTION_ID" -o none
 
 # Federated credentials: rama main, PRs y environments usados por los workflows
