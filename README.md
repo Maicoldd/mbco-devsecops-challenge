@@ -59,12 +59,25 @@ de seguridad obligatorios. Detalle en [branching-strategy.md](./branching-strate
 
 ### 4.1 Identidad OIDC + backend de Terraform
 
-Ejecutar una sola vez con Azure CLI (crea el storage del estado remoto, el app
-registration con federated credentials y asigna permisos):
+Antes del primer bootstrap, ejecuta en GitHub Actions el workflow
+`00 - Consultar subject OIDC` desde `main` y copia únicamente el valor
+`Subject OIDC` del log, sin el prefijo `Subject OIDC: `. No copies ni compartas
+el token. En Cloud Shell, instala GitHub CLI si hace falta y autentícate con
+`gh auth login`; la cuenta debe tener acceso al repositorio.
+
+Ejecutar una sola vez con Azure CLI y GitHub CLI (crea el storage del estado
+remoto, el app registration con federated credentials y asigna permisos):
 
 ```bash
-bash infra/scripts/bootstrap.sh <SUBSCRIPTION_ID> Maicoldd/mbco-devsecops-challenge
+bash infra/scripts/bootstrap.sh <SUBSCRIPTION_ID> Maicoldd/mbco-devsecops-challenge '<SUBJECT_OIDC_DE_MAIN>'
 ```
+
+El script consulta los IDs del repositorio en GitHub y comprueba que el subject
+observado corresponda a `main`, en formato estándar antiguo o inmutable, antes
+de crear recursos. No admite subjects personalizados; los subjects de PR y
+environments se construyen según el formato estándar y deben verificarse al
+ejecutar sus workflows. Si cambian las políticas OIDC, revisa las credenciales
+federadas existentes.
 
 El script registra `Microsoft.Storage` si es necesario y crea una cuenta de
 almacenamiento y una identidad nuevas. No es idempotente: si falla, revisa los
@@ -110,6 +123,15 @@ Habilitar (gratuito en repos públicos): **CodeQL** (ya configurado vía
 | 4 | `04 - Deploy & Validate` | Automático tras `02` exitoso en `main`, o manual con tag | **Aprobación** → deploy → pods + curl `"Hola Mibanco Challenge"` |
 
 Secuencia completa desde cero:
+
+Para esta prueba se configura un solo nodo `Standard_D4s_v7` de 4 vCPU, sin
+alta disponibilidad. La cuota regional y de la familia debe tener al menos
+4 vCPU libres; verifica también que el SKU esté disponible para tu suscripción.
+Microsoft incluye un [ejemplo de un nodo para evaluación](https://learn.microsoft.com/en-us/azure/aks/learn/quick-kubernetes-deploy-cli),
+pero su [guía de nodos de sistema](https://learn.microsoft.com/en-us/azure/aks/use-system-pools)
+indica un mínimo de dos. Por esta discrepancia, Azure podría rechazar la
+configuración. El nivel Free no elimina los costos de VM, discos, red ni ACR.
+Un nodo no garantiza capacidad para las tres réplicas máximas del HPA.
 
 1. Ejecutar `01 - Infra (AKS)` manualmente → aprobar el stage *Apply*.
 2. Hacer push/merge a `main` (o ejecutar `02` manual) → la imagen llega a ACR.

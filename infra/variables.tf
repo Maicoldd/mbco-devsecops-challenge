@@ -22,15 +22,15 @@ variable "acr_name" {
 }
 
 variable "node_count" {
-  description = "Cantidad de nodos del node pool por defecto"
+  description = "Cantidad de nodos del node pool por defecto (1 para pruebas, sin alta disponibilidad)"
   type        = number
   default     = 1
 }
 
 variable "node_vm_size" {
-  description = "SKU de las VMs del node pool"
+  description = "SKU de las VMs del node pool; verificar disponibilidad y cuota antes de aplicar"
   type        = string
-  default     = "Standard_B2ms"
+  default     = "Standard_D4s_v7"
 }
 
 variable "kubernetes_version" {

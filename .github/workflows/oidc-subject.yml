@@ -1,0 +1,25 @@
+name: "00 - Consultar subject OIDC"
+
+on:
+  workflow_dispatch:
+
+permissions:
+  id-token: write
+  contents: read
+
+jobs:
+  show-subject:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Mostrar subject de main
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const token = await core.getIDToken('api://AzureADTokenExchange');
+            const payload = JSON.parse(Buffer.from(token.split('.')[1], 'base64url').toString('utf8'));
+            if (typeof payload.sub !== 'string' || !payload.sub) {
+              core.setFailed('El token OIDC no contiene un subject valido.');
+            } else {
+              core.info(`Subject OIDC: ${payload.sub}`);
+            }
