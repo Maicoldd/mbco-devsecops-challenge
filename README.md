@@ -63,8 +63,13 @@ Ejecutar una sola vez con Azure CLI (crea el storage del estado remoto, el app
 registration con federated credentials y asigna permisos):
 
 ```bash
-./infra/scripts/bootstrap.sh <SUBSCRIPTION_ID> Maicoldd/mbco-devsecops-challenge
+bash infra/scripts/bootstrap.sh <SUBSCRIPTION_ID> Maicoldd/mbco-devsecops-challenge
 ```
+
+El script registra `Microsoft.Storage` si es necesario y crea una cuenta de
+almacenamiento y una identidad nuevas. No es idempotente: si falla, revisa los
+recursos creados antes de repetirlo. La asignación de Contributor y User Access
+Administrator se realiza sobre la suscripción.
 
 > Se usa **OIDC (federated credentials)** en lugar de secretos estáticos de un
 > service principal: no hay contraseñas que rotar ni exponer.

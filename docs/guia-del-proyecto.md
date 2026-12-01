@@ -173,13 +173,14 @@ Abre [Azure Cloud Shell](https://shell.azure.com) (Bash), clona el repo y ejecut
 ```bash
 git clone https://github.com/Maicoldd/mbco-devsecops-challenge.git
 cd mbco-devsecops-challenge
-chmod +x infra/scripts/bootstrap.sh
-./infra/scripts/bootstrap.sh <TU_SUBSCRIPTION_ID> Maicoldd/mbco-devsecops-challenge
+bash infra/scripts/bootstrap.sh <TU_SUBSCRIPTION_ID> Maicoldd/mbco-devsecops-challenge
 ```
 
-El script crea: el storage del estado de Terraform, la app registration con
-federated credentials (OIDC) y el rol Contributor. **Al final imprime los
-valores exactos** que debes copiar a GitHub en el paso siguiente.
+El script registra `Microsoft.Storage` si hace falta y crea una cuenta de
+almacenamiento nueva, la app registration con federated credentials (OIDC) y
+asigna Contributor y User Access Administrator a nivel de suscripción. Al
+final imprime los valores que debes copiar a GitHub. No es idempotente: si
+falla, revisa los recursos existentes antes de volver a ejecutarlo.
 
 > Tu subscription ID lo ves con: `az account show --query id -o tsv`
 
