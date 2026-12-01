@@ -4,6 +4,10 @@ Microservicio **Hello Mibanco** con ruta de entrega segura extremo a extremo:
 IaC (Terraform) → CI/CD por stages con aprobaciones (GitHub Actions) → despliegue
 en **AKS** con imagen publicada en **ACR** → validación funcional automatizada.
 
+Para estudiar el código de infraestructura y su relación con el desafío:
+[guía detallada de infraestructura](./infra/README.md) y
+[requisitos y evidencias](./docs/requisitos-infraestructura.md).
+
 ## 1. Arquitectura
 
 ```mermaid
@@ -59,12 +63,30 @@ de seguridad obligatorios. Detalle en [branching-strategy.md](./branching-strate
 
 ### 4.1 Identidad OIDC + backend de Terraform
 
-Ejecutar una sola vez con Azure CLI (crea el storage del estado remoto, el app
-registration con federated credentials y asigna permisos):
+Antes del primer bootstrap, ejecuta en GitHub Actions el workflow
+`00 - Consultar subject OIDC` desde `main` y copia únicamente el valor
+`Subject OIDC` del log, sin el prefijo `Subject OIDC: `. No copies ni compartas
+el token. En Cloud Shell, instala GitHub CLI si hace falta y autentícate con
+`gh auth login`; la cuenta debe tener acceso al repositorio.
+
+Ejecutar una sola vez con Azure CLI y GitHub CLI (crea el storage del estado
+remoto, el app registration con federated credentials y asigna permisos):
 
 ```bash
-./infra/scripts/bootstrap.sh <SUBSCRIPTION_ID> Maicoldd/mbco-devsecops-challenge
+bash infra/scripts/bootstrap.sh <SUBSCRIPTION_ID> Maicoldd/mbco-devsecops-challenge '<SUBJECT_OIDC_DE_MAIN>'
 ```
+
+El script consulta los IDs del repositorio en GitHub y comprueba que el subject
+observado corresponda a `main`, en formato estándar antiguo o inmutable, antes
+de crear recursos. No admite subjects personalizados; los subjects de PR y
+environments se construyen según el formato estándar y deben verificarse al
+ejecutar sus workflows. Si cambian las políticas OIDC, revisa las credenciales
+federadas existentes.
+
+El script registra `Microsoft.Storage` si es necesario y crea una cuenta de
+almacenamiento y una identidad nuevas. No es idempotente: si falla, revisa los
+recursos creados antes de repetirlo. La asignación de Contributor y User Access
+Administrator se realiza sobre la suscripción.
 
 > Se usa **OIDC (federated credentials)** en lugar de secretos estáticos de un
 > service principal: no hay contraseñas que rotar ni exponer.
@@ -106,6 +128,15 @@ Habilitar (gratuito en repos públicos): **CodeQL** (ya configurado vía
 
 Secuencia completa desde cero:
 
+Para esta prueba se configura un solo nodo `Standard_D4s_v7` de 4 vCPU, sin
+alta disponibilidad. La cuota regional y de la familia debe tener al menos
+4 vCPU libres; verifica también que el SKU esté disponible para tu suscripción.
+Microsoft incluye un [ejemplo de un nodo para evaluación](https://learn.microsoft.com/en-us/azure/aks/learn/quick-kubernetes-deploy-cli),
+pero su [guía de nodos de sistema](https://learn.microsoft.com/en-us/azure/aks/use-system-pools)
+indica un mínimo de dos. Por esta discrepancia, Azure podría rechazar la
+configuración. El nivel Free no elimina los costos de VM, discos, red ni ACR.
+Un nodo no garantiza capacidad para las tres réplicas máximas del HPA.
+
 1. Ejecutar `01 - Infra (AKS)` manualmente → aprobar el stage *Apply*.
 2. Hacer push/merge a `main` (o ejecutar `02` manual) → la imagen llega a ACR.
 3. `04 - Deploy & Validate` se dispara solo → aprobar el stage *Deploy*.
@@ -131,7 +162,12 @@ curl http://<INGRESS_PUBLIC_IP>/
 
 - **Terraform sobre Bicep**: multi-cloud, ecosistema maduro, estado remoto en Azure Storage y `plan` revisable antes del `apply` aprobado.
 - **OIDC sobre client secrets**: elimina credenciales estáticas (recomendación del reto).
+- **Spring Boot 4.0.10**: actualiza las dependencias administradas para corregir
+  vulnerabilidades detectadas por Trivy; se mantiene Java 21 y el test MVC.
 - **Dockerfile multi-stage + capas Spring Boot**: builder Maven separado del runtime JRE Alpine; el jar se extrae en capas (`dependencies`/`loader`/`application`) para maximizar caché; usuario no root y capabilities dropeadas.
+- **Paquetes Alpine**: `apk upgrade --no-cache` actualiza los paquetes del
+  runtime al construir la imagen; las versiones resultantes dependen de los
+  repositorios disponibles en ese momento.
 - **sed sobre Helm para la app**: los manifiestos planos cumplen el requisito mínimo con menor complejidad; Helm se usa donde aporta (instalación de Ingress NGINX).
 - **Idempotencia**: `helm upgrade --install`, `kubectl create --dry-run | apply`, `terraform` y reintentos con backoff en la validación (IP del ingress y curl).
 
@@ -142,15 +178,18 @@ quedan registrados en la pestaña [Actions](../../actions) del repositorio.
 
 ## 9. Checklist del reto
 
+Las casillas pendientes distinguen el código implementado de su ejecución
+verificada. Actualízalas cuando existan evidencias completas.
+
 - [x] Definición de estrategia de ramas (TBD + PRs)
-- [x] AKS creado automáticamente con IaC (Terraform, sin pasos manuales)
-- [x] Acceso validado con `kubectl get nodes` desde pipeline
-- [x] Ingress NGINX instalado por pipeline (Helm, idempotente)
-- [x] Namespace `mbco-reto-ns` creado por pipeline
+- [ ] AKS creado automáticamente con IaC (Terraform; bootstrap inicial manual)
+- [ ] Acceso validado con `kubectl get nodes` desde pipeline
+- [ ] Ingress NGINX instalado por pipeline
+- [ ] Namespace `mbco-reto-ns` creado por pipeline
 - [x] Microservicio compila (Java 21 / Maven 3.9.x) en CI
-- [x] Imagen construida y publicada en ACR
-- [x] Despliegue en AKS: Deployment, Service, Ingress y HPA 1–3
-- [x] Validación final automática con `curl` → `Hola Mibanco Challenge`
-- [x] Pipeline dividido en stages con aprobaciones (environments)
-- [x] Quality/Security gates: SAST + SCA + secret scanning + Trivy
+- [ ] Imagen construida y publicada en ACR
+- [ ] Despliegue en AKS: Deployment, Service, Ingress y HPA 1–3
+- [ ] Validación final automática con `curl` → `Hola Mibanco Challenge`
+- [ ] Pipeline dividido en stages con aprobaciones verificadas
+- [ ] Quality/Security gates con evidencia de ejecución
 - [x] Documentación de uso y gestión de cambios (este README)

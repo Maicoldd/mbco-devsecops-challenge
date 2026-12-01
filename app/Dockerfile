@@ -23,7 +23,8 @@ RUN java -Djarmode=tools -jar target/hello-mibanco-1.0.0.jar extract --layers --
 FROM eclipse-temurin:21-jre-alpine AS runtime
 
 # UID/GID numericos para que kubelet pueda verificar runAsNonRoot
-RUN addgroup -S -g 1001 spring && adduser -S -u 1001 -G spring spring
+RUN apk upgrade --no-cache \
+    && addgroup -S -g 1001 spring && adduser -S -u 1001 -G spring spring
 WORKDIR /app
 
 COPY --from=build /workspace/extracted/dependencies/ ./
