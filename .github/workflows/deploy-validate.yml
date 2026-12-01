@@ -1,0 +1,126 @@
+name: "04 - Deploy & Validate (AKS)"
+
+on:
+  workflow_dispatch:
+    inputs:
+      image_tag:
+        description: "Tag de la imagen en ACR (sha del commit o 'latest')"
+        required: false
+        default: "latest"
+  workflow_run:
+    workflows: ["02 - Build, Scan & Push"]
+    types: [completed]
+    branches: [main]
+
+permissions:
+  id-token: write
+  contents: read
+
+env:
+  RESOURCE_GROUP: rg-mbco-reto
+  AKS_NAME: aks-mbco-reto
+  NAMESPACE: mbco-reto-ns
+  IMAGE_NAME: hello-mibanco
+  ACR_NAME: ${{ vars.ACR_NAME }}
+  EXPECTED_MESSAGE: "Hola Mibanco Challenge"
+
+jobs:
+  # ==========================================================
+  # Stage 1: Deploy a AKS (requiere aprobacion via environment)
+  # ==========================================================
+  deploy:
+    name: "Stage 1 - Deploy a AKS (con aprobacion)"
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Resolver tag de imagen
+        id: tag
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_run" ]; then
+            echo "value=${{ github.event.workflow_run.head_sha }}" >> "$GITHUB_OUTPUT"
+          else
+            echo "value=${{ inputs.image_tag }}" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Azure login (OIDC)
+        uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Obtener credenciales del cluster
+        run: az aks get-credentials --resource-group "$RESOURCE_GROUP" --name "$AKS_NAME" --overwrite-existing
+
+      - name: Asegurar namespace (idempotente)
+        run: kubectl create namespace "$NAMESPACE" --dry-run=client -o yaml | kubectl apply -f -
+
+      - name: Renderizar manifiestos con la imagen de ACR
+        run: |
+          IMAGE="$ACR_NAME.azurecr.io/$IMAGE_NAME:${{ steps.tag.outputs.value }}"
+          echo "Desplegando imagen: $IMAGE"
+          sed -i "s|__IMAGE__|$IMAGE|g" deploy/deployment.yaml
+
+      - name: Aplicar manifiestos (Deployment, Service, Ingress, HPA)
+        run: kubectl apply -n "$NAMESPACE" -f deploy/deployment.yaml -f deploy/service.yaml -f deploy/ingress.yaml -f deploy/hpa.yaml
+
+      - name: Esperar rollout
+        run: kubectl rollout status deployment/hello-mibanco -n "$NAMESPACE" --timeout=300s
+
+  # ==========================================================
+  # Stage 2: Validacion end-to-end (pods + curl)
+  # ==========================================================
+  validate:
+    name: "Stage 2 - Validacion (pods + curl)"
+    needs: deploy
+    runs-on: ubuntu-latest
+    steps:
+      - name: Azure login (OIDC)
+        uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Obtener credenciales del cluster
+        run: az aks get-credentials --resource-group "$RESOURCE_GROUP" --name "$AKS_NAME" --overwrite-existing
+
+      - name: Validar pods desplegados
+        run: |
+          kubectl get pods -n "$NAMESPACE" -o wide
+          kubectl get svc,ingress,hpa -n "$NAMESPACE"
+
+      - name: Obtener IP publica del Ingress (con reintentos)
+        id: ingress
+        run: |
+          for i in $(seq 1 30); do
+            IP=$(kubectl get ingress hello-mibanco -n "$NAMESPACE" -o jsonpath='{.status.loadBalancer.ingress[0].ip}' 2>/dev/null || true)
+            if [ -n "$IP" ]; then
+              echo "Ingress IP: $IP"
+              echo "ip=$IP" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            echo "Intento $i/30: esperando IP del ingress..."
+            sleep 10
+          done
+          echo "::error::El ingress no obtuvo IP publica a tiempo"
+          exit 1
+
+      - name: Validacion funcional con curl (mensaje esperado)
+        run: |
+          IP="${{ steps.ingress.outputs.ip }}"
+          for i in $(seq 1 18); do
+            RESPONSE=$(curl -fsS --max-time 10 "http://$IP/" || true)
+            echo "Intento $i/18 -> respuesta: '$RESPONSE'"
+            if echo "$RESPONSE" | grep -q "$EXPECTED_MESSAGE"; then
+              echo "✅ Validacion exitosa: el servicio respondio '$EXPECTED_MESSAGE'"
+              exit 0
+            fi
+            sleep 10
+          done
+          echo "::error::El servicio no respondio con el mensaje esperado: '$EXPECTED_MESSAGE'"
+          exit 1
