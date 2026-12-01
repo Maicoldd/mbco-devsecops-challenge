@@ -1,0 +1,14 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: hello-mibanco
+  labels:
+    app: hello-mibanco
+spec:
+  type: ClusterIP
+  selector:
+    app: hello-mibanco
+  ports:
+    - name: http
+      port: 80
+      targetPort: http

@@ -1,0 +1,129 @@
+name: "02 - Build, Scan & Push"
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "app/**"
+      - ".github/workflows/build-scan-push.yml"
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  id-token: write
+  contents: read
+  security-events: write
+
+env:
+  IMAGE_NAME: hello-mibanco
+  ACR_NAME: ${{ vars.ACR_NAME }}
+
+jobs:
+  # ==========================================================
+  # Stage 1: Build + Unit tests (Java 21 / Maven 3.9.x)
+  # ==========================================================
+  build-test:
+    name: "Stage 1 - Build & Test (Maven)"
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: maven
+
+      - name: Compilar y ejecutar pruebas
+        run: mvn -B verify
+
+      - name: Publicar jar como artefacto
+        uses: actions/upload-artifact@v4
+        with:
+          name: app-jar
+          path: app/target/*.jar
+          retention-days: 5
+
+  # ==========================================================
+  # Security gate: Secret scanning (evidencia en pipeline)
+  # Complementa el secret scanning + push protection de GitHub
+  # Advanced Security habilitado a nivel de repositorio
+  # ==========================================================
+  secret-scan:
+    name: "Gate - Secret Scanning (Gitleaks)"
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout (historial completo)
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Gitleaks
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  # ==========================================================
+  # Security gate: SCA de dependencias en PRs
+  # (GitHub Advanced Security - dependency review)
+  # ==========================================================
+  sca-dependency-review:
+    name: "Gate - SCA (Dependency Review)"
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Dependency review
+        uses: actions/dependency-review-action@v4
+        with:
+          fail-on-severity: high
+
+  # ==========================================================
+  # Stage 2: Docker build + escaneo de imagen (release gate)
+  # Stage 3: Push a ACR (solo en main)
+  # ==========================================================
+  docker-build-scan-push:
+    name: "Stage 2/3 - Docker Build, Scan & Push a ACR"
+    needs: [build-test, secret-scan]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Build imagen Docker
+        run: docker build -t "$IMAGE_NAME:${{ github.sha }}" app/
+
+      - name: Release gate - Trivy (CRITICAL/HIGH bloquean)
+        uses: aquasecurity/trivy-action@0.29.0
+        with:
+          image-ref: "${{ env.IMAGE_NAME }}:${{ github.sha }}"
+          format: table
+          exit-code: "1"
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+
+      - name: Azure login (OIDC)
+        if: github.ref == 'refs/heads/main'
+        uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Push a ACR
+        if: github.ref == 'refs/heads/main'
+        run: |
+          az acr login --name "$ACR_NAME"
+          ACR_SERVER="$ACR_NAME.azurecr.io"
+          docker tag "$IMAGE_NAME:${{ github.sha }}" "$ACR_SERVER/$IMAGE_NAME:${{ github.sha }}"
+          docker tag "$IMAGE_NAME:${{ github.sha }}" "$ACR_SERVER/$IMAGE_NAME:latest"
+          docker push "$ACR_SERVER/$IMAGE_NAME:${{ github.sha }}"
+          docker push "$ACR_SERVER/$IMAGE_NAME:latest"
