@@ -1,0 +1,50 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: hello-mibanco
+  labels:
+    app: hello-mibanco
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: hello-mibanco
+  template:
+    metadata:
+      labels:
+        app: hello-mibanco
+    spec:
+      securityContext:
+        runAsNonRoot: true
+      containers:
+        - name: hello-mibanco
+          # Reemplazado por el pipeline con la imagen publicada en ACR
+          image: __IMAGE__
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 8080
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
+          readinessProbe:
+            httpGet:
+              path: /actuator/health/readiness
+              port: http
+            initialDelaySeconds: 10
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /actuator/health/liveness
+              port: http
+            initialDelaySeconds: 20
+            periodSeconds: 15
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
