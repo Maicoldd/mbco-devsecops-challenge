@@ -94,14 +94,6 @@ aprobado en AKS → validación automática con `curl`.
 - **`providers.tf`** declara el backend remoto (estado de Terraform en un
   Storage Account de Azure). El estado NO vive en el repo: así cualquier run
   del pipeline ve la misma "foto" de la infraestructura.
-- Para reducir recursos en la prueba, el node pool usa un solo nodo de 4 vCPU
-  (`Standard_D4s_v7`): se deben comprobar disponibilidad y cuota antes de
-  aplicar. No ofrece alta disponibilidad ni garantiza espacio para tres pods
-  de la aplicación. La documentación de Microsoft muestra un
-  [ejemplo de un nodo para evaluación](https://learn.microsoft.com/en-us/azure/aks/learn/quick-kubernetes-deploy-cli),
-  pero también indica [dos nodos mínimos para el pool de sistema](https://learn.microsoft.com/en-us/azure/aks/use-system-pools);
-  Azure podría rechazar esta configuración. La VM y otros recursos generan
-  costos aunque se use el nivel Free de AKS.
 - **`bootstrap.sh`** es lo único manual (se corre UNA vez, ver sección 4.1).
   Resuelve el problema del huevo y la gallina: el pipeline necesita
   credenciales para crear infraestructura, pero alguien tiene que crear esas
@@ -181,21 +173,13 @@ Abre [Azure Cloud Shell](https://shell.azure.com) (Bash), clona el repo y ejecut
 ```bash
 git clone https://github.com/Maicoldd/mbco-devsecops-challenge.git
 cd mbco-devsecops-challenge
-bash infra/scripts/bootstrap.sh <TU_SUBSCRIPTION_ID> Maicoldd/mbco-devsecops-challenge '<SUBJECT_OIDC_DE_MAIN>'
+chmod +x infra/scripts/bootstrap.sh
+./infra/scripts/bootstrap.sh <TU_SUBSCRIPTION_ID> Maicoldd/mbco-devsecops-challenge
 ```
 
-Antes, ejecuta `00 - Consultar subject OIDC` desde `main` en GitHub Actions y
-copia el subject del log, no el token. Autentica GitHub CLI con `gh auth login`
-y una cuenta con acceso al repositorio. El script valida el subject y los IDs
-del repositorio antes de crear recursos; admite los formatos estándar con o sin
-IDs, no subjects personalizados. Verifica los subjects de PR y environments al
-ejecutar los workflows.
-
-El script registra `Microsoft.Storage` si hace falta y crea una cuenta de
-almacenamiento nueva, la app registration con federated credentials (OIDC) y
-asigna Contributor y User Access Administrator a nivel de suscripción. Al
-final imprime los valores que debes copiar a GitHub. No es idempotente: si
-falla, revisa los recursos existentes antes de volver a ejecutarlo.
+El script crea: el storage del estado de Terraform, la app registration con
+federated credentials (OIDC) y el rol Contributor. **Al final imprime los
+valores exactos** que debes copiar a GitHub en el paso siguiente.
 
 > Tu subscription ID lo ves con: `az account show --query id -o tsv`
 
